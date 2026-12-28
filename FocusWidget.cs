@@ -93,7 +93,7 @@ sealed partial class FocusWindow : Form
         DoubleBuffered=true;
         var area = Screen.FromPoint(Cursor.Position).WorkingArea;
         Location = new Point(area.Left, area.Top);
-        Shown += delegate { Location = new Point(Math.Max(area.Left,area.Right-Width-18), area.Top+18); compact=ClientSize; Invalidate(); if(!trial&&area.Width>S(800)&&area.Height>S(350)) expand.PerformClick(); };
+        Shown += delegate { Location = new Point(Math.Max(area.Left,area.Right-Width-18), area.Top+18); compact=ClientSize; Invalidate(); };
         Place(eyebrow, 100, 19, 195, 23);
         eyebrow.Font = new Font("Segoe UI Semibold", 10f);
         eyebrow.ForeColor = accent;
@@ -127,6 +127,17 @@ sealed partial class FocusWindow : Form
         SetupDashboard();
         SetupMotion();
         SetupRemoteFocus();
+        hint.ShowAlways=true;
+        hint.AutoPopDelay=10000;
+        hint.SetToolTip(eyebrow,"Перетащите заголовок, чтобы переместить виджет.");
+        hint.SetToolTip(taskCaption,"Название задачи для ручного таймера.");
+        hint.SetToolTip(input,"Введите название задачи и нажмите Enter или «Начать».");
+        hint.SetToolTip(start,"Начать новую ручную сессию фокуса.");
+        hint.SetToolTip(pause,"Приостановить или продолжить текущую сессию.");
+        hint.SetToolTip(stop,"Завершить ручную сессию и сбросить таймер.");
+        hint.SetToolTip(sound,"Воспроизвести системный сигнал после часа фокуса.");
+        hint.SetToolTip(status,"Текущее состояние сессии фокуса.");
+        hint.SetToolTip(mascot,"Леночка показывает, когда пора сделать перерыв.");
         start.Click += delegate {
             if(RemoteMode)return;
             string value = input.Text.Trim();

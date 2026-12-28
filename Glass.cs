@@ -100,6 +100,8 @@ sealed partial class FocusWindow
         Configure(hideWindow,"–",304,14,24,false); hideWindow.Height=24;
         Configure(exitWindow,"×",332,14,24,false); exitWindow.Height=24;
         hideWindow.AccessibleName="Свернуть окно"; exitWindow.AccessibleName="Закрыть окно";
+        hint.SetToolTip(hideWindow,"Свернуть окно Windows. Таймер продолжит работу.");
+        hint.SetToolTip(exitWindow,"Закрыть виджет и завершить текущую сессию.");
         hideWindow.Click+=delegate {WindowState=FormWindowState.Minimized;};
         exitWindow.Click+=delegate {Close();};
         MakeDraggable(this); MakeDraggable(eyebrow); MakeDraggable(title); MakeDraggable(mascot);
@@ -142,11 +144,13 @@ sealed partial class FocusWindow
         using(var digits=new Font("Segoe UI",S(40),FontStyle.Regular,GraphicsUnit.Pixel))
         using(var b=new SolidBrush(ink)) {
             var c=ClockBounds;
-            g.DrawString(time.Text,digits,b,c.Left-2,c.Top-3);
+            using(var card=GlassButton.Round(new RectangleF(c.Left-S(3),c.Top,c.Width+S(5),S(78)),S(12)))
+            using(var soft=new SolidBrush(Color.FromArgb(248,239,250))) g.FillPath(soft,card);
+            g.DrawString(time.Text,digits,b,c.Left+S(5),c.Top-S(3));
         }
         var bar=BarBounds;
         using(var p=GlassButton.Round(bar,S(4))) using(var b=new SolidBrush(Color.FromArgb(231,200,226))) g.FillPath(b,p);
-        if(session.Task!=null) {
+        if(session.Task!=null&&session.Elapsed(Now)>0) {
             float ratio=Math.Min(1,session.Elapsed(Now)/(trial?5000f:3600000f));
             var filled=new RectangleF(bar.X,bar.Y,Math.Max(S(8),bar.Width*ratio),bar.Height);
             using(var p=GlassButton.Round(filled,S(4)))

@@ -1,0 +1,16 @@
+name: Windows
+on:
+  push:
+    branches: [windows]
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: cmd /d /c 'Build-and-Test.cmd < nul'
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Focus-Windows
+          path: FocusWidget.exe

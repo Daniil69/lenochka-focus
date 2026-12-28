@@ -70,7 +70,10 @@ sealed partial class FocusWindow
         teamStatus.SetBounds(0,39,600,22);teamStatus.ForeColor=muted;teamStatus.AutoEllipsis=true;
         teamList.SetBounds(0,67,600,137);teamList.View=View.Details;teamList.FullRowSelect=true;
         teamList.HeaderStyle=ColumnHeaderStyle.Nonclickable;teamList.BorderStyle=BorderStyle.None;
-        teamList.OwnerDraw=true;teamList.HideSelection=false;
+        teamList.OwnerDraw=true;teamList.HideSelection=false;teamList.ShowItemToolTips=true;
+        hint.SetToolTip(teamToggle,"Переключиться между своими задачами и таймерами коллег.");
+        hint.SetToolTip(teamChoose,"Выбрать до двух коллег для просмотра доступных таймеров.");
+        hint.SetToolTip(teamRefresh,"Повторно проверить доступные таймеры выбранных коллег.");
         teamList.Font=new Font("Segoe UI",10f);teamList.ForeColor=ink;teamList.BackColor=Color.White;
         teamList.Columns.Add("Коллега",153);teamList.Columns.Add("Текущая задача",335);teamList.Columns.Add("Таймер",96);
         teamList.DrawColumnHeader+=delegate(object sender,DrawListViewColumnHeaderEventArgs e){
@@ -213,7 +216,8 @@ sealed partial class FocusWindow
             var row=rows==null?null:rows.Find(v=>String.Equals(v.UserId,m.UserId,StringComparison.OrdinalIgnoreCase));
             var item=new ListViewItem(m.FullName){Tag=m.UserId};
             item.SubItems.Add(row==null?"Ожидает проверки":row.Timer==null?row.Note:row.Timer.Title);
-            item.SubItems.Add("—");
+            item.SubItems.Add("Нет данных");
+            item.ToolTipText=m.FullName+Environment.NewLine+item.SubItems[1].Text;
             if(row!=null&&row.Timer!=null)displayedTeamTimers[m.UserId]=row.Timer;
             teamList.Items.Add(item);
         }

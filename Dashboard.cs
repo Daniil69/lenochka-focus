@@ -197,24 +197,17 @@ sealed partial class FocusWindow
     readonly int[] chipWidths={91,129,99,69,79,112};
     DashboardData.Account account;
     string token;
-    bool fetching, expanded;
+    bool fetching, expanded, showingDemo;
     Size compact;
     int? loadedProject;
     int selectedGroup;
 
     void SetupDashboard() {
-        var paper=Color.FromArgb(251,245,253);
-        Configure(expand,"Задачи WEEEK  ›",190,287,166,true);
-        expand.Click += delegate {
-            expanded=!expanded;
-            if(expanded) {
-                compact=ClientSize;
-                var area=Screen.FromControl(this).WorkingArea;
-                ClientSize=new Size(Math.Min(area.Width-22,S(1035)),Math.Min(area.Height-42,S(437)));
-                Location=new Point(Math.Max(area.Left,Math.Min(Left,area.Right-Width)),Math.Max(area.Top,Math.Min(Top,area.Bottom-Height)));
-                ResizeDashboard(); dash.Visible=true; expand.Text="Свернуть  ‹"; if(account!=null) Sync(); if(teamShowing) RefreshTeam();
-            } else {dash.Visible=false; ClientSize=compact; expand.Text="Задачи WEEEK  ›"; Invalidate();}
-        };
+        var paper=Color.FromArgb(253,249,254);
+        Configure(expand,"Рабочий стол",190,287,166,true);
+        expand.AccessibleName="Рабочий стол";
+        hint.SetToolTip(expand,"Открыть задачи и таймеры команды WEEEK. Сочетание Ctrl+B.");
+        expand.Click+=delegate {ToggleWorkspace();};
         Place(dash,374,8,650,421);
         dash.BackColor=paper; dash.Visible=false; dash.AutoScroll=true;
         deskTitle.Text="Рабочий стол";
@@ -224,7 +217,7 @@ sealed partial class FocusWindow
         deskSubtitle.Text="WEEEK  /  ТВОИ ЗАДАЧИ";
         deskSubtitle.ForeColor=accent;
         deskSubtitle.Font=new Font("Segoe UI Semibold",8f);
-        AddDashboard(deskSubtitle,20,47,300,18);
+        AddDashboard(deskSubtitle,20,47,440,18);
         MakeDraggable(dash); MakeDraggable(deskTitle); MakeDraggable(deskSubtitle);
 
         var keyCaption=new Label {Text="КЛЮЧ WEEEK",ForeColor=muted,Font=new Font("Segoe UI Semibold",7.5f)};
@@ -256,18 +249,34 @@ sealed partial class FocusWindow
         AddDashboard(mcpProbe,487,111,125,31); mcpProbe.Text="Проверить MCP"; mcpProbe.Enabled=false;
         AddDashboard(fetchStatus,20,151,603,22); fetchStatus.ForeColor=muted; fetchStatus.AutoEllipsis=true;
         fetchStatus.Text="Введи ключ WEEEK или посмотри пример.";
+        hint.SetToolTip(key,"Ключ из настроек API пространства WEEEK. Хранится в памяти текущего сеанса.");
+        hint.SetToolTip(keyCaption,"Ключ из настроек API пространства WEEEK.");
+        hint.SetToolTip(connect,"Подключить WEEEK по ключу или отключить текущий сеанс.");
+        hint.SetToolTip(projectPicker,"Выбрать проект или показать задачи всех доступных проектов.");
+        hint.SetToolTip(preview,"Показать вымышленные задачи для знакомства с панелью.");
+        hint.SetToolTip(refresh,"Обновить список задач выбранного проекта.");
+        hint.SetToolTip(network,"Проверить доступ к API WEEEK без ключа.");
+        hint.SetToolTip(mcpProbe,"Проверить доступные инструменты MCP WEEEK.");
+        hint.SetToolTip(taskProbe,"Выберите реальную задачу в списке, затем проверьте структуру её таймера.");
+        hint.SetToolTip(fetchStatus,"Состояние синхронизации, подключения и диагностики.");
         AddDashboard(categoryStrip,16,178,612,38);
         categoryStrip.WrapContents=false; categoryStrip.AutoScroll=true; categoryStrip.BackColor=paper;
         AddDashboard(taskSurface,20,223,605,168); taskSurface.BackColor=Color.White;
 
+        string[] explanations={
+            "Задачи, дедлайн которых прошёл.","Задачи, которые вы поставили на сегодня.",
+            "Задачи, назначенные вам на сегодня.","Задачи с будущим дедлайном.",
+            "Задачи, для которых не указан дедлайн.","Доступные задачи с названием «Менеджмент проекта»."
+        };
         for(int i=0;i<categories.Length;i++){
             int index=i;
             var chip=new GlassButton {Text=categories[i],Font=new Font("Segoe UI Semibold",8f),
                 Width=chipWidths[i],Height=28,Margin=new Padding(2,1,3,1)};
             categoryStrip.Controls.Add(chip); chips[i]=chip;
+            hint.SetToolTip(chip,explanations[i]);
             chip.Click+=delegate {SelectGroup(index);};
             var list=new ListView {View=View.Details,FullRowSelect=true,Dock=DockStyle.Fill,HideSelection=false,
-                HeaderStyle=ColumnHeaderStyle.Nonclickable,BorderStyle=BorderStyle.None,OwnerDraw=true,MultiSelect=false,
+                HeaderStyle=ColumnHeaderStyle.Nonclickable,BorderStyle=BorderStyle.None,OwnerDraw=true,MultiSelect=false,ShowItemToolTips=true,
                 Font=new Font("Segoe UI",10f),ForeColor=ink,BackColor=Color.White};
             list.Columns.Add("Задача",350); list.Columns.Add("Дедлайн",103); list.Columns.Add("Роль",127);
             list.DrawColumnHeader+=delegate(object sender,DrawListViewColumnHeaderEventArgs e) {
@@ -301,6 +310,7 @@ sealed partial class FocusWindow
         preview.Click+=delegate {
             var day=DateTime.Today;
             loadedProject=null;
+            showingDemo=true;
             ShowRows(new List<DashboardData.Row> {
                 new DashboardData.Row{Id="1",Title="Проверить выгрузку каталога",Due=day.AddDays(-1),Assigned=true},
                 new DashboardData.Row{Id="2",Title="Согласовать страницы для презентации",Due=day,Authored=true},
@@ -312,9 +322,36 @@ sealed partial class FocusWindow
             });
             fetchStatus.Text="Пример · не данные из твоего WEEEK";
         };
-        syncTimer.Tick+=delegate {if(expanded && account!=null) Sync();};
+        syncTimer.Tick+=delegate {if(expanded&&account!=null&&!showingDemo) Sync();};
         syncTimer.Start();
         FormClosed+=delegate {syncTimer.Dispose(); projectMenu.Dispose(); projects.Dispose(); token=null;};
+    }
+    void ToggleWorkspace() {
+        expanded=!expanded;
+        if(expanded) {
+            compact=ClientSize;
+            var area=Screen.FromControl(this).WorkingArea;
+            ClientSize=new Size(Math.Min(area.Width-22,S(1035)),Math.Min(area.Height-42,S(437)));
+            Location=new Point(Math.Max(area.Left,Math.Min(Left,area.Right-Width)),Math.Max(area.Top,Math.Min(Top,area.Bottom-Height)));
+            ResizeDashboard();
+            dash.Show();
+            expand.Text="Свернуть рабочий стол";
+            hint.SetToolTip(expand,"Скрыть правую панель. Таймер продолжит работу. Сочетание Ctrl+B.");
+            if(account!=null&&!showingDemo) Sync();
+            if(teamShowing) RefreshTeam();
+        } else {
+            if(dash.ContainsFocus) expand.Focus();
+            dash.Hide();
+            ClientSize=compact;
+            expand.Text="Рабочий стол";
+            hint.SetToolTip(expand,"Открыть задачи и таймеры команды WEEEK. Сочетание Ctrl+B.");
+        }
+        Invalidate();
+    }
+    protected override bool ProcessCmdKey(ref Message message,Keys keys) {
+        if(keys!=(Keys.Control|Keys.B)) return base.ProcessCmdKey(ref message,keys);
+        ToggleWorkspace();
+        return true;
     }
     void AddDashboard(Control c,int x,int y,int w,int h) {c.SetBounds(x,y,w,h); dash.Controls.Add(c);}
     void ResizeDashboard() {
@@ -372,13 +409,14 @@ sealed partial class FocusWindow
         finally {if(!IsDisposed) EndFetch();}
     }
     void Disconnect() {
-        token=null; account=null; connect.Text="Подключить";
+        token=null; account=null; showingDemo=false; loadedProject=null; connect.Text="Подключить";
         projects.Items.Clear(); ShowRows(new List<DashboardData.Row>()); EndFetch();
         fetchStatus.Text="Отключено от WEEEK.";
     }
     async void Sync() {
         var project=projects.SelectedItem as DashboardData.Project;
         if(fetching||account==null||project==null) return;
+        showingDemo=false;
         string myKey=token, myId=account.UserId;
         if(loadedProject!=project.Id) ShowRows(new List<DashboardData.Row>());
         BeginFetch("Обновляю задачи…");
@@ -422,20 +460,38 @@ sealed partial class FocusWindow
     void ShowRows(List<DashboardData.Row> rows) {
         rows.Sort((a,b)=>Nullable.Compare(a.Due,b.Due));
         var today=DateTime.Today;
-        foreach(var l in lists){l.BeginUpdate();l.Items.Clear();}
+        var selectedIds=new string[lists.Length];
+        for(int i=0;i<lists.Length;i++){
+            var list=lists[i];
+            if(list.SelectedItems.Count==1) {
+                var selected=list.SelectedItems[0].Tag as DashboardData.Row;
+                if(selected!=null) selectedIds[i]=selected.Id;
+            }
+            list.BeginUpdate();
+            list.Items.Clear();
+        }
         foreach(var row in rows) {
             if(row.IsMine) lists[row.Group(today)].Items.Add(RowItem(row));
             if(row.Management) lists[ManagementGroup].Items.Add(RowItem(row));
         }
         for(int i=0;i<lists.Length;i++){
-            chips[i].Text=categories[i]+" · "+lists[i].Items.Count; lists[i].EndUpdate();
+            var list=lists[i];
+            if(selectedIds[i]!=null) foreach(ListViewItem item in list.Items) {
+                if(((DashboardData.Row)item.Tag).Id!=selectedIds[i]) continue;
+                item.Selected=true;
+                break;
+            }
+            chips[i].Text=categories[i]+" · "+list.Items.Count;
+            list.EndUpdate();
         }
         UpdateGroupHeader();
     }
     static ListViewItem RowItem(DashboardData.Row row) {
         var item=new ListViewItem(row.Title){Tag=row};
-        item.SubItems.Add(row.Due.HasValue?row.Due.Value.ToString("dd.MM.yyyy"):"—");
+        item.SubItems.Add(row.Due.HasValue?row.Due.Value.ToString("dd.MM.yyyy"):"Без срока");
         item.SubItems.Add(row.Authored?(row.Assigned?"Автор и исполнитель":"Автор"):(row.Assigned?"Исполнитель":"Без моей роли"));
+        item.ToolTipText=row.Title+Environment.NewLine+"Дедлайн: "+item.SubItems[1].Text+
+            Environment.NewLine+"Роль: "+item.SubItems[2].Text;
         return item;
     }
 

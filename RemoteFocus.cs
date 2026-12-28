@@ -222,6 +222,7 @@ sealed partial class FocusWindow
         remoteNote.BackColor=Color.Transparent;remoteNote.ForeColor=muted;
         remoteNote.Font=new Font("Segoe UI",8f);
         Place(useRemote,193,319,162,24);
+        hint.SetToolTip(useRemote,"Показать таймер, который вы запустили в WEEEK.");
         Place(remoteNote,21,347,328,21);
         remoteNote.Text=trial?"Проверочный режим: 5 секунд.":"Таймер вручную, пока WEEEK не подключён.";
         useRemote.Enabled=!trial;

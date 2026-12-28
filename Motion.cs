@@ -64,6 +64,7 @@ sealed partial class FocusWindow
             if(stream!=null) using(var raw=Image.FromStream(stream)) mascot.Blink=new Bitmap(raw);
         var motion=new CheckBox {Text="Анимация Леночки",Checked=true,ForeColor=muted,BackColor=Color.Transparent};
         Place(motion,21,319,165,24);
+        hint.SetToolTip(motion,"Включить анимацию Леночки во время фокуса.");
         motion.CheckedChanged+=delegate {
             mascot.MotionEnabled=motion.Checked;
             motionTimer.Enabled=motion.Checked&&WindowState!=FormWindowState.Minimized;
