@@ -2,6 +2,9 @@ using System.Diagnostics;
 using System.Runtime.InteropServices;
 using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Controls.Templates;
+using Avalonia.Controls.Primitives;
+using Avalonia.Data;
 using Avalonia.Input;
 using Avalonia.Layout;
 using Avalonia.Media;
@@ -21,6 +24,7 @@ sealed class FocusWindow : Window
     readonly TextBox tokenField = new() { Watermark = "Ключ API WEEEK", PasswordChar = '●' };
     readonly TextBlock title = Label("Нет активной задачи", 17);
     readonly TextBlock elapsed = Label("00:00:00", 44);
+    readonly ProgressBar progress = new() { Height = 5, Minimum = 0, Maximum = 1 };
     readonly TextBlock focusStatus = Label("Ручной режим");
     readonly TextBlock connection = Label("WEEEK не подключён");
     readonly TextBlock listStatus = Label("");
@@ -30,7 +34,9 @@ sealed class FocusWindow : Window
     readonly CheckBox useRemote = new() { Content = "Таймер WEEEK" };
     readonly ComboBox projects = new() { HorizontalAlignment = HorizontalAlignment.Stretch };
     readonly ComboBox[] colleagues = { new() { MinWidth = 160 }, new() { MinWidth = 160 } };
-    readonly ListBox tasks = new();
+    static readonly string[] Groups = { "Просрочено", "Поставил я · сегодня", "Мне · сегодня", "Дальше", "Без срока" };
+    readonly ComboBox taskFilter = new() { ItemsSource = new[] { "Все сроки" }.Concat(Groups), SelectedIndex = 0 };
+    readonly ListBox tasks = new() { Background = Brushes.Transparent };
     readonly TabControl tabs = new();
     readonly Border panel;
     readonly Border avatar;
@@ -55,24 +61,27 @@ sealed class FocusWindow : Window
         public string RemoteStatus = "Ожидание данных WEEEK";
     }
 
-    sealed record TaskItem(string Label, long Id) { public override string ToString() => Label; }
+    sealed record TaskItem(string Title, long Id, string Group, string Due, string Role);
 
     public FocusWindow(bool trial)
     {
         Title = trial ? "Фокус · проверка сигнала" : "Фокус";
-        Width = 380;
-        Height = 455;
-        MinWidth = 370;
-        MinHeight = 400;
+        const double compactMinimum = 370;
+        const double wideMinimum = 800;
+        double compactWidth = 380, workspaceWidth = 930;
+        Width = compactWidth;
+        Height = 490;
+        MinWidth = compactMinimum;
+        MinHeight = 390;
         Topmost = true;
         WindowStartupLocation = WindowStartupLocation.CenterScreen;
         RequestedThemeVariant = ThemeVariant.Default;
         alertThreshold = trial ? 5000 : 3600000;
         manual = new FocusSession(alertThreshold);
 
-        var root = new Grid { ColumnDefinitions = new ColumnDefinitions("350,*"), Margin = new Thickness(14) };
-        var focus = new StackPanel { Spacing = 11, Margin = new Thickness(8, 8, 8, 8) };
-        var header = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 12 };
+        var root = new Grid { ColumnDefinitions = new ColumnDefinitions("*,0"), Margin = new Thickness(12) };
+        var focus = new StackPanel { Spacing = 11 };
+        var header = new Grid { ColumnDefinitions = new ColumnDefinitions("Auto,*"), ColumnSpacing = 12 };
         var glyph = new Canvas { Width = 28, Height = 25 };
         var head = new Avalonia.Controls.Shapes.Ellipse { Width = 10, Height = 10, Fill = Brushes.White };
         Canvas.SetLeft(head, 9);
@@ -85,63 +94,144 @@ sealed class FocusWindow : Window
         avatarLabel.HorizontalAlignment = HorizontalAlignment.Center;
         avatarLabel.VerticalAlignment = VerticalAlignment.Center;
         avatar = new Border { Width = 50, Height = 50, CornerRadius = new CornerRadius(25), Child = new Grid { Children = { glyph, avatarLabel } } };
-        header.Children.Add(avatar);
+        title.FontWeight = FontWeight.SemiBold;
+        title.MaxLines = 2;
+        title.TextTrimming = TextTrimming.CharacterEllipsis;
+        title.Bind(ToolTip.TipProperty, new Binding(nameof(TextBlock.Text)) { Source = title });
+        header.Children.Add(Help(avatar, "Индикатор фокуса. Меняет цвет при достижении порога напоминания."));
+        Grid.SetColumn(title, 1);
         header.Children.Add(title);
         focus.Children.Add(header);
         elapsed.FontWeight = FontWeight.Light;
-        focus.Children.Add(elapsed);
-        focus.Children.Add(focusStatus);
-        focus.Children.Add(taskName);
+        elapsed.FontFamily = new FontFamily("Menlo, Consolas, monospace");
+        var timerCard = Card(new StackPanel { Spacing = 5, Children = {
+            Help(elapsed, "Прошедшее время текущей сессии фокуса."),
+            Help(progress, "Прогресс до напоминания о перерыве."),
+            Help(focusStatus, "Режим таймера, состояние подключения или напоминание о перерыве.")
+        } });
+        focus.Children.Add(timerCard);
+        focus.Children.Add(Help(taskName, "Введите название задачи и нажмите Enter или «Начать». Поле доступно в ручном режиме."));
         start = Button("Начать", StartManual);
         pause = Button("Пауза", () => { Render(); manual.TogglePause(clock.ElapsedMilliseconds); Render(); });
         stop = Button("Завершить", () => { manual.Stop(); Render(); });
-        focus.Children.Add(Strip(start, pause, stop));
-        focus.Children.Add(Strip(sound, animation));
-        focus.Children.Add(useRemote);
-        var toggle = Button("Показать WEEEK", () => { });
-        focus.Children.Add(toggle);
-        root.Children.Add(focus);
+        start.Classes.Add("accent");
+        focus.Children.Add(Strip(
+            Help(start, "Запустить новую ручную сессию. Сначала введите название задачи."),
+            Help(pause, "Приостановить или продолжить текущую ручную сессию."),
+            Help(stop, "Завершить ручную сессию и сбросить таймер.")));
+        focus.Children.Add(Strip(
+            Help(sound, "Подать системный звуковой сигнал после часа фокуса."),
+            Help(animation, "Включить мягкую пульсацию аватара во время активной сессии.")));
+        focus.Children.Add(Help(useRemote, "Показывать таймер, запущенный в WEEEK под вашим аккаунтом."));
+        var toggle = new ToggleButton { Content = "Рабочий стол", CornerRadius = new CornerRadius(8),
+            HorizontalAlignment = HorizontalAlignment.Stretch, HorizontalContentAlignment = HorizontalAlignment.Center };
+        focus.Children.Add(Help(toggle, "Открыть задачи, фильтры и таймеры команды WEEEK. Сочетание на Mac: ⌘B."));
+        var focusCard = Card(new ScrollViewer { Content = focus });
+        root.Children.Add(focusCard);
 
         connect = Button("Подключить", () => _ = Connect());
         var disconnect = Button("Отключить", Disconnect);
         var report = Button("Диагностика", () => _ = Diagnostics());
-        var sample = Button("Пример", () => { demo = true; RenderTasks(); });
+        var sample = Button("Пример", () => { demo = true; tabs.SelectedIndex = 0; taskFilter.SelectedIndex = 0; RenderTasks(); });
         var refresh = Button("Обновить", () => { demo = false; RenderTasks(); _ = Refresh(); });
-        var taskLayout = new Grid { RowDefinitions = new RowDefinitions("Auto,*") };
-        taskLayout.Children.Add(listStatus);
-        Grid.SetRow(tasks, 1);
+        connect.Classes.Add("accent");
+        var taskLayout = new Grid { RowDefinitions = new RowDefinitions("Auto,Auto,*"), RowSpacing = 7 };
+        taskLayout.Children.Add(Strip(
+            Help(taskFilter, "Показывать задачи только из выбранной группы по сроку и роли."),
+            Help(listStatus, "Количество задач, состояние обновления или предупреждение о частичной загрузке.")));
+        var columnLabels = TaskColumns(Label("Задача", 12), Label("Дедлайн", 12), Label("Роль", 12));
+        columnLabels.Opacity = 0.72;
+        Grid.SetRow(columnLabels, 1);
+        taskLayout.Children.Add(columnLabels);
+        tasks.ItemTemplate = new FuncDataTemplate<TaskItem>((item, _) =>
+        {
+            if (item == null) return null;
+            var name = Label(item.Title);
+            name.MaxLines = 2;
+            name.TextTrimming = TextTrimming.CharacterEllipsis;
+            var row = TaskColumns(name, Label(item.Due, 12), Label(item.Role, 12));
+            return Help(row, $"{item.Title}\n{item.Group} · {item.Due} · {item.Role}");
+        });
+        Grid.SetRow(tasks, 2);
         taskLayout.Children.Add(tasks);
-        tabs.Items.Add(new TabItem { Header = "Мои задачи", Content = taskLayout });
-        tabs.Items.Add(new TabItem { Header = "Менеджмент" });
+        tabs.Items.Add(Help(new TabItem { Header = "Мои задачи", Content = taskLayout }, "Незавершённые задачи, где вы автор или исполнитель."));
+        tabs.Items.Add(Help(new TabItem { Header = "Менеджмент" }, "Доступные задачи с названием «Менеджмент проекта»."));
         var team = new StackPanel { Spacing = 10, Margin = new Thickness(6) };
         team.Children.Add(Label("Выберите до двух коллег"));
-        team.Children.Add(Strip(colleagues[0], colleagues[1]));
-        team.Children.Add(teamStatus);
-        tabs.Items.Add(new TabItem { Header = "Команда", Content = team });
-        var body = new Grid { RowDefinitions = new RowDefinitions("Auto,*") };
+        team.Children.Add(Strip(
+            Help(colleagues[0], "Первый коллега для просмотра доступного таймера."),
+            Help(colleagues[1], "Второй коллега для просмотра доступного таймера.")));
+        team.Children.Add(Help(teamStatus, "Видимый таймер или состояние поиска. Доступ к данным зависит от WEEEK."));
+        tabs.Items.Add(Help(new TabItem { Header = "Команда", Content = team }, "Таймеры двух выбранных коллег."));
+        var body = new Grid { RowDefinitions = new RowDefinitions("Auto,*"), RowSpacing = 9 };
         var settings = new StackPanel { Spacing = 7 };
-        settings.Children.Add(tokenField);
-        settings.Children.Add(Strip(connect, disconnect, sample));
-        settings.Children.Add(connection);
-        settings.Children.Add(projects);
-        settings.Children.Add(Strip(refresh, report));
+        var heading = Label("Рабочий стол", 23);
+        heading.FontWeight = FontWeight.SemiBold;
+        settings.Children.Add(heading);
+        settings.Children.Add(Help(tokenField, "Ключ из настроек API пространства WEEEK. Хранится в памяти текущего сеанса."));
+        settings.Children.Add(Strip(
+            Help(connect, "Подключить пространство по введённому ключу."),
+            Help(disconnect, "Очистить ключ и задачи текущего сеанса."),
+            Help(sample, "Показать вымышленные задачи для знакомства с панелью.")));
+        settings.Children.Add(Help(connection, "Состояние подключения к API WEEEK."));
+        settings.Children.Add(Help(projects, "Ограничить задачи и поиск таймеров выбранным проектом."));
+        settings.Children.Add(Strip(
+            Help(refresh, "Обновить список задач WEEEK или выйти из примера."),
+            Help(report, "Проверить сеть и MCP. Если выделена реальная задача, показать структуру её таймера.")));
         body.Children.Add(settings);
         Grid.SetRow(tabs, 1);
         body.Children.Add(tabs);
-        panel = new Border { Child = body, IsVisible = false, Margin = new Thickness(10, 4, 0, 0), Padding = new Thickness(12, 0, 0, 0),
-            BorderBrush = Brushes.Gray, BorderThickness = new Thickness(0.5, 0, 0, 0) };
+        panel = Card(body);
+        panel.IsVisible = false;
+        panel.Margin = new Thickness(10, 0, 0, 0);
         Grid.SetColumn(panel, 1);
         root.Children.Add(panel);
         Content = root;
 
-        toggle.Click += (_, _) =>
+        void ApplyTheme()
         {
-            panel.IsVisible = !panel.IsVisible;
-            MinWidth = panel.IsVisible ? 780 : 370;
-            Width = panel.IsVisible ? 835 : 380;
-            toggle.Content = panel.IsVisible ? "Скрыть WEEEK" : "Показать WEEEK";
-            if (panel.IsVisible) _ = Refresh();
+            bool dark = ActualThemeVariant == ThemeVariant.Dark;
+            focusCard.Background = panel.Background = new SolidColorBrush(Color.Parse(dark ? "#20242D" : "#FAFBFE"));
+            focusCard.BorderBrush = panel.BorderBrush = new SolidColorBrush(Color.Parse(dark ? "#414753" : "#DCE2ED"));
+            timerCard.Background = new SolidColorBrush(Color.Parse(dark ? "#292F3D" : "#EEF2FA"));
+            timerCard.BorderBrush = Brushes.Transparent;
+        }
+        ActualThemeVariantChanged += (_, _) => ApplyTheme();
+        ApplyTheme();
+
+        toggle.IsCheckedChanged += (_, _) =>
+        {
+            bool show = toggle.IsChecked == true;
+            if (show) compactWidth = Width;
+            else workspaceWidth = Width;
+            var screen = Screens.ScreenFromWindow(this);
+            double available = screen == null ? double.PositiveInfinity : screen.WorkingArea.Width / screen.Scaling;
+            double target = Math.Min(show ? workspaceWidth : compactWidth, available);
+            MinWidth = Math.Min(show ? wideMinimum : compactMinimum, target);
+            root.ColumnDefinitions[0].Width = show ? new GridLength(Math.Min(344, target * 0.43)) : GridLength.Star;
+            root.ColumnDefinitions[1].Width = show ? GridLength.Star : new GridLength(0);
+            panel.IsVisible = show;
+            Width = target;
+            if (show && screen != null)
+            {
+                int rightmost = screen.WorkingArea.Right - (int)Math.Ceiling(target * screen.Scaling);
+                if (Position.X > rightmost)
+                    Position = new PixelPoint(Math.Max(screen.WorkingArea.X, rightmost), Position.Y);
+            }
+            toggle.Content = show ? "Свернуть рабочий стол" : "Рабочий стол";
+            ToolTip.SetTip(toggle, show ? "Скрыть правую панель. Таймер продолжит работу."
+                : "Открыть задачи, фильтры и таймеры команды WEEEK. Сочетание на Mac: ⌘B.");
+            if (!show) return;
+            _ = Refresh();
+            _ = Poll();
         };
+        KeyDown += (_, e) =>
+        {
+            if (e.Key != Key.B || e.KeyModifiers != (OperatingSystem.IsMacOS() ? KeyModifiers.Meta : KeyModifiers.Control)) return;
+            toggle.IsChecked = toggle.IsChecked != true;
+            e.Handled = true;
+        };
+        taskFilter.SelectionChanged += (_, _) => RenderTasks();
         useRemote.IsCheckedChanged += (_, _) => { Render(); _ = Poll(); };
         taskName.TextChanged += (_, _) => Render();
         taskName.KeyDown += (_, e) => { if (e.Key == Key.Enter && start.IsEnabled) StartManual(); };
@@ -158,6 +248,30 @@ sealed class FocusWindow : Window
         sync.Start();
         live.Start();
         Render();
+        RenderTasks();
+    }
+
+    static T Help<T>(T control, string text) where T : Control
+    {
+        ToolTip.SetTip(control, new TextBlock { Text = text, MaxWidth = 320, TextWrapping = TextWrapping.Wrap });
+        ToolTip.SetShowOnDisabled(control, true);
+        return control;
+    }
+
+    static Border Card(Control child) => new()
+    {
+        Child = child, Padding = new Thickness(14), CornerRadius = new CornerRadius(14), BorderThickness = new Thickness(1)
+    };
+
+    static Grid TaskColumns(Control task, Control due, Control role)
+    {
+        var row = new Grid { ColumnDefinitions = new ColumnDefinitions("*,80,98"), ColumnSpacing = 8, Margin = new Thickness(6, 3) };
+        Grid.SetColumn(due, 1);
+        Grid.SetColumn(role, 2);
+        row.Children.Add(task);
+        row.Children.Add(due);
+        row.Children.Add(role);
+        return row;
     }
 
     static TextBlock Label(string text, int size = 13) => new() { Text = text, FontSize = size, TextWrapping = TextWrapping.Wrap, VerticalAlignment = VerticalAlignment.Center };
@@ -193,6 +307,7 @@ sealed class FocusWindow : Window
         if (notify && sound.IsChecked == true && OperatingSystem.IsMacOS()) NSBeep();
         title.Text = (remote ? current?.Title : manual.Task) ?? "Нет активной задачи";
         elapsed.Text = Format(ms);
+        progress.Value = Math.Clamp((double)ms / alertThreshold, 0, 1);
         focusStatus.Text = due ? (alertThreshold == 5000 ? "Проверка сигнала" : "Час фокуса. Пора сделать перерыв.")
             : remote ? session?.RemoteStatus ?? "Подключите WEEEK" : manual.Paused ? "Пауза" : "Ручной режим";
         avatar.Background = due ? Brushes.DarkOrange : Brushes.SlateBlue;
@@ -383,11 +498,15 @@ sealed class FocusWindow : Window
             new() { Title = "Менеджмент проекта", Due = now.AddDays(2), Assigned = true, Management = true },
             new() { Title = "Собрать вопросы", Assigned = true }
         } : session?.Rows ?? new List<DashboardData.Row>();
-        string[] groups = { "Просрочено", "Поставил я · сегодня", "Мне · сегодня", "Дальше", "Без срока" };
-        var visible = rows.Where(r => tabs.SelectedIndex == 1 ? r.Management : r.IsMine)
+        int group = taskFilter.SelectedIndex - 1;
+        var selected = tasks.SelectedItem as TaskItem;
+        var visible = rows.Where(r => (tabs.SelectedIndex == 1 ? r.Management : r.IsMine) && (group < 0 || r.Group(now) == group))
             .OrderBy(r => r.Group(now)).ThenBy(r => r.Due)
-            .Select(r => new TaskItem($"{groups[r.Group(now)]}  ·  {r.Title}", long.TryParse(r.Id, out long id) ? id : 0)).ToList();
+            .Select(r => new TaskItem(r.Title, long.TryParse(r.Id, out long id) ? id : 0,
+                Groups[r.Group(now)], r.Due?.ToString("dd.MM.yyyy") ?? "Без срока",
+                r.Authored && r.Assigned ? "Автор / мне" : r.Authored ? "Автор" : r.Assigned ? "Исполнитель" : "Общая")).ToList();
         tasks.ItemsSource = visible;
+        if (selected?.Id > 0) tasks.SelectedItem = visible.Find(item => item.Id == selected.Id);
         listStatus.Text = demo ? "Пример панели" : session == null ? "Подключите WEEEK или откройте пример"
             : session.Partial ? "Показана часть задач" : visible.Count == 0 ? "Нет задач" : $"Задачи: {visible.Count}";
     }
