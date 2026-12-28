@@ -325,7 +325,7 @@ sealed class FocusWindow : Window
     static extern void NSBeep();
 
     static long Duration(DashboardData.LiveTimer timer) => timer == null ? 0 :
-        Math.Max(0, DashboardData.CorrectedElapsedMs(DateTimeOffset.UtcNow, timer.Started));
+        DashboardData.ElapsedMs(DateTimeOffset.UtcNow, timer.Started);
     static string Format(long ms)
     {
         var time = TimeSpan.FromMilliseconds(ms);

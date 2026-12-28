@@ -7,11 +7,8 @@ using System.Threading.Tasks;
 
 sealed partial class DashboardData
 {
-    static readonly TimeSpan WeeekElapsedCorrection=TimeSpan.FromHours(2);
-    internal static long CorrectedElapsedMs(DateTimeOffset now,DateTimeOffset started) {
-        // Keep the signed value so the local stopwatch stays at zero until the adjusted start.
-        return (long)(now-started-WeeekElapsedCorrection).TotalMilliseconds;
-    }
+    internal static long ElapsedMs(DateTimeOffset now, DateTimeOffset started) =>
+        Math.Max(0, (long)(now - started).TotalMilliseconds);
     internal sealed class LiveTimer {
         internal long TaskId;
         internal string Title;
@@ -187,15 +184,10 @@ sealed partial class DashboardData
             &&requested.Count>=4&&requested[0].IndexOf("projectId=7",StringComparison.Ordinal)>=0
             &&requested[1]=="/tm/tasks/12"&&requested[2]=="/tm/tasks/12"&&!requested.Contains("/tm/tasks/13");
         var stamp=new DateTimeOffset(2026,12,21,0,0,0,TimeSpan.Zero);
-        long adjusted=CorrectedElapsedMs(stamp,stamp.AddMinutes(-143));
-        long beforeZero=CorrectedElapsedMs(stamp,stamp.AddMinutes(-119));
-        var adjustedTimer=new FocusSession(3600000);
-        adjustedTimer.Start("A",1000-adjusted);
-        bool offset=adjusted==1380000&&beforeZero==-60000&&adjustedTimer.Elapsed(1000)==1380000
-            &&!adjustedTimer.CheckAlert(2220999)&&adjustedTimer.CheckAlert(2221000);
-        var leading=new FocusSession(3600000);
-        leading.Start("A",1000-beforeZero);
-        offset=offset&&leading.Elapsed(60999)==0&&leading.Elapsed(61000)==0&&leading.Elapsed(62000)==1000;
-        return cases&&elapsed&&polling&&offset?0:50;
+        long sinceStart=ElapsedMs(stamp,stamp.AddMinutes(-143).ToOffset(TimeSpan.FromHours(2)));
+        long beforeStart=ElapsedMs(stamp,stamp.AddMinutes(1));
+        long justStarted=ElapsedMs(stamp,stamp);
+        bool timestamps=sinceStart==8580000&&beforeStart==0&&justStarted==0;
+        return cases&&elapsed&&polling&&timestamps?0:50;
     }
 }
