@@ -1,0 +1,17 @@
+# Build artifacts / local IDE configuration
+*.exe
+*.dll
+*.pdb
+/bin/
+/obj/
+/.vs/
+*.user
+*.suo
+/motion-preview/
+/.env
+.env.*
+*.log
+# Local credentials/configuration
+secrets.json
+credentials.json
+config.local.json
