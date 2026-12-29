@@ -326,7 +326,7 @@ sealed partial class FocusWindow
                 HeaderStyle=ColumnHeaderStyle.Nonclickable,BorderStyle=BorderStyle.None,OwnerDraw=true,MultiSelect=false,ShowItemToolTips=true,
                 Font=new Font("Segoe UI",10f),ForeColor=ink,BackColor=Color.White};
             list.Columns.Add("Задача",230); list.Columns.Add("Проект",146);
-            list.Columns.Add("Дедлайн",95); list.Columns.Add("Роль",106);
+            list.Columns.Add("Дедлайн",95); list.Columns.Add("Роль",127);
             list.DrawColumnHeader+=delegate(object sender,DrawListViewColumnHeaderEventArgs e) {
                 using(var b=new SolidBrush(Color.FromArgb(247,235,250))) e.Graphics.FillRectangle(b,e.Bounds);
                 TextRenderer.DrawText(e.Graphics,e.Header.Text,e.Font,Rectangle.Inflate(e.Bounds,-8,0),muted,
