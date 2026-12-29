@@ -43,8 +43,10 @@ sealed class FocusWindow : Window
     readonly TextBlock avatarLabel = Label("", 18);
     readonly Button start, pause, stop;
     readonly Button connect;
+    readonly Button trackTask;
     Session session;
-    bool demo, connecting, closed;
+    bool demo, connecting, closed, changingTimer;
+    readonly bool trial;
     int connectionVersion;
 
     sealed class Session(string key, DashboardData.Account account)
@@ -65,6 +67,7 @@ sealed class FocusWindow : Window
 
     public FocusWindow(bool trial)
     {
+        this.trial = trial;
         Title = trial ? "Фокус · проверка сигнала" : "Фокус";
         const double compactMinimum = 370;
         const double wideMinimum = 800;
@@ -136,7 +139,10 @@ sealed class FocusWindow : Window
         var refresh = Button("Обновить", () => { demo = false; RenderTasks(); _ = Refresh(); });
         connect.Classes.Add("accent");
         var taskLayout = new Grid { RowDefinitions = new RowDefinitions("Auto,Auto,*"), RowSpacing = 7 };
+        trackTask = Button("Старт WEEEK", () => _ = ChangeSelectedTimer());
+        trackTask.Classes.Add("accent");
         taskLayout.Children.Add(Strip(
+            Help(trackTask, "Запустить или остановить ваш таймер WEEEK для выбранной реальной задачи."),
             Help(taskFilter, "Показывать задачи только из выбранной группы по сроку и роли."),
             Help(listStatus, "Количество задач, состояние обновления или предупреждение о частичной загрузке.")));
         var columnLabels = TaskColumns(Label("Задача", 12), Label("Дедлайн", 12), Label("Роль", 12));
@@ -232,6 +238,7 @@ sealed class FocusWindow : Window
             e.Handled = true;
         };
         taskFilter.SelectionChanged += (_, _) => RenderTasks();
+        tasks.SelectionChanged += (_, _) => UpdateTrackingButton();
         useRemote.IsCheckedChanged += (_, _) => { Render(); _ = Poll(); };
         taskName.TextChanged += (_, _) => Render();
         taskName.KeyDown += (_, e) => { if (e.Key == Key.Enter && start.IsEnabled) StartManual(); };
@@ -440,7 +447,7 @@ sealed class FocusWindow : Window
         var current = session;
         bool own = useRemote.IsChecked == true;
         bool team = panel.IsVisible && tabs.SelectedIndex == 2;
-        if (current?.Own == null || current.Polling || DateTimeOffset.UtcNow < current.RetryAt || (!own && !team)) return;
+        if (changingTimer || current?.Own == null || current.Polling || DateTimeOffset.UtcNow < current.RetryAt || (!own && !team)) return;
         var scan = current.Own;
         var teamScans = current.Team;
         var names = colleagues.Select(c => c.SelectedItem as DashboardData.Member)
@@ -451,9 +458,10 @@ sealed class FocusWindow : Window
             if (own)
             {
                 var result = await Task.Run(() => DashboardData.PollLive(current.Key, scan));
-                if (session != current || current.Own != scan) return;
-                current.Current = result.Timer;
+                if (session != current || current.Own != scan || changingTimer) return;
+                if (result.Timer != null || scan.KnownTask == 0) current.Current = result.Timer;
                 current.RemoteStatus = Status(result);
+                UpdateTrackingButton();
                 Render();
             }
             if (team && teamScans.Length > 0 && session == current)
@@ -467,8 +475,9 @@ sealed class FocusWindow : Window
         {
             if (session != current || current.Own != scan) return;
             current.RetryAt = DateTimeOffset.UtcNow.AddSeconds(60);
-            current.Current = null;
+            if (own) current.Current = null;
             current.RemoteStatus = Error(ex);
+            UpdateTrackingButton();
             if (team) teamStatus.Text = Error(ex);
         }
         finally { current.Polling = false; }
@@ -507,8 +516,53 @@ sealed class FocusWindow : Window
                 r.Authored && r.Assigned ? "Автор / мне" : r.Authored ? "Автор" : r.Assigned ? "Исполнитель" : "Общая")).ToList();
         tasks.ItemsSource = visible;
         if (selected?.Id > 0) tasks.SelectedItem = visible.Find(item => item.Id == selected.Id);
+        UpdateTrackingButton();
         listStatus.Text = demo ? "Пример панели" : session == null ? "Подключите WEEEK или откройте пример"
             : session.Partial ? "Показана часть задач" : visible.Count == 0 ? "Нет задач" : $"Задачи: {visible.Count}";
+    }
+
+    void UpdateTrackingButton()
+    {
+        if (trackTask == null) return;
+        var row = tasks.SelectedItem as TaskItem;
+        trackTask.IsEnabled = !trial && !changingTimer && !demo && session != null && row?.Id > 0;
+        trackTask.Content = row?.Id > 0 && session?.Current?.TaskId == row.Id ? "Стоп WEEEK" : "Старт WEEEK";
+    }
+
+    async Task ChangeSelectedTimer()
+    {
+        var current = session;
+        if (!trackTask.IsEnabled || current == null || tasks.SelectedItem is not TaskItem row) return;
+        bool startTimer = current.Current?.TaskId != row.Id;
+        if (startTimer && current.Current != null)
+        {
+            connection.Text = "Сначала остановите текущий таймер WEEEK.";
+            return;
+        }
+
+        changingTimer = true;
+        UpdateTrackingButton();
+        connection.Text = startTimer ? "Запускаю таймер WEEEK…" : "Останавливаю таймер WEEEK…";
+        try
+        {
+            var timer = await Task.Run(() => DashboardData.ChangeTimer(current.Key, current.Account.UserId, row.Id, row.Title, startTimer));
+            if (session != current) return;
+            current.Own = new DashboardData.LiveScan { ProjectId = current.Project, UserId = current.Account.UserId,
+                KnownTask = timer?.TaskId ?? 0, WaitingForStartUntil = DateTimeOffset.UtcNow.AddSeconds(24) };
+            current.Current = timer;
+            current.RetryAt = default;
+            current.RemoteStatus = startTimer ? "Таймер WEEEK" : "Таймер WEEEK остановлен";
+            useRemote.IsChecked = true;
+            connection.Text = startTimer ? "Таймер WEEEK запущен." : "Таймер WEEEK остановлен.";
+            Render();
+        }
+        catch (Exception ex) { if (session == current) connection.Text = Error(ex); }
+        finally
+        {
+            changingTimer = false;
+            UpdateTrackingButton();
+            _ = Poll();
+        }
     }
 
     async Task Diagnostics()

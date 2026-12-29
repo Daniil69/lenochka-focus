@@ -72,7 +72,13 @@ sealed partial class DashboardData
     }
     static object Get(string route,string token)
     {
+        return Send(route,token,"GET");
+    }
+    static object Send(string route,string token,string method)
+    {
         var q=Request(route,token);
+        q.Method=method;
+        if(method=="POST") q.ContentLength=0;
         try {
             using(var res = (HttpWebResponse)q.GetResponse()) {
                 if(res.StatusCode!=HttpStatusCode.OK) throw new InvalidDataException("Неожиданный ответ WEEEK.");

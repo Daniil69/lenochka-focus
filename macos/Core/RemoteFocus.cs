@@ -25,6 +25,7 @@ sealed partial class DashboardData
         internal bool TeamView;
         internal string UserId;
         internal long KnownTask;
+        internal DateTimeOffset WaitingForStartUntil;
         internal DateTimeOffset DirectoryAt=DateTimeOffset.MinValue;
         internal int NextPageOffset;
         internal bool MorePages;
@@ -67,6 +68,47 @@ sealed partial class DashboardData
         if(String.IsNullOrWhiteSpace(title))title="Задача WEEEK";
         return new LiveTimer{TaskId=id,Title=title,Started=started};
     }
+    internal static LiveTimer ChangeTimer(string token,string user,long id,string title,bool start) {
+        return ChangeTimer(token,user,id,title,start,Get,(route,key)=>Send(route,key,"POST"));
+    }
+    static LiveTimer ChangeTimer(string token,string user,long id,string title,bool start,
+        Func<string,string,object> read,Func<string,string,object> post) {
+        if(id<=0||String.IsNullOrEmpty(user)) throw new InvalidDataException("Выберите доступную задачу WEEEK.");
+        string route="/tm/tasks/"+id.ToString(CultureInfo.InvariantCulture);
+        var task=Value(read(route,token),"task");
+        if(Str(task,"id")!=id.ToString(CultureInfo.InvariantCulture)||Flag(Value(task,"isCompleted"))||Flag(Value(task,"isDeleted")))
+            throw new InvalidDataException("Задача недоступна или уже завершена.");
+        string owner=Str(Value(task,"timer"),"userId");
+        bool mine=String.Equals(owner,user,StringComparison.OrdinalIgnoreCase);
+        if(!start&&!mine) return null;
+        if(start&&mine) {
+            bool unknown;
+            var current=ReadTimer(task,user,title,out unknown);
+            if(current==null) throw new InvalidDataException("Таймер уже запущен, но WEEEK не вернул время старта.");
+            return current;
+        }
+        if(start&&!String.IsNullOrEmpty(owner))
+            throw new InvalidDataException("На этой задаче уже виден таймер другого пользователя.");
+        post(route+(start?"/start-timer":"/stop-timer"),token);
+        return start?new LiveTimer{TaskId=id,Title=title,Started=DateTimeOffset.UtcNow}:null;
+    }
+    static bool TimerCommandTest() {
+        var js=new JavaScriptSerializer();
+        var routes=new List<string>();
+        Func<string,string,object> post=(route,key)=>{routes.Add(route); return null;};
+        Func<string,string,object> idle=(route,key)=>js.DeserializeObject("{\"task\":{\"id\":42}}");
+        Func<string,string,object> mine=(route,key)=>js.DeserializeObject("{\"task\":{\"id\":42,\"timer\":{\"userId\":\"me\",\"startedAt\":\"2025-01-01T10:00:00Z\"}}}");
+        var started=ChangeTimer("test","me",42,"Test",true,idle,post);
+        var existing=ChangeTimer("test","me",42,"Test",true,mine,post);
+        ChangeTimer("test","me",42,"Test",false,idle,post);
+        ChangeTimer("test","me",42,"Test",false,mine,post);
+        try {
+            ChangeTimer("test","other",42,"Test",true,mine,post);
+            return false;
+        } catch(InvalidDataException) {}
+        return started.TaskId==42&&existing.Started.Year==2025&&routes.Count==2
+            &&routes[0]=="/tm/tasks/42/start-timer"&&routes[1]=="/tm/tasks/42/stop-timer";
+    }
     static LiveTimer ReadCandidate(string token,LiveScan scan,long id,string title,Func<string,string,object> read,out bool unknown) {
         try {
             var raw=read("/tm/tasks/"+id.ToString(CultureInfo.InvariantCulture),token);
@@ -89,7 +131,12 @@ sealed partial class DashboardData
         if(scan.KnownTask>0){
             bool unknown;
             var known=ReadCandidate(token,scan,scan.KnownTask,null,read,out unknown);
-            if(known!=null)return new LiveResult{Timer=known};
+            if(known!=null) {
+                scan.WaitingForStartUntil=DateTimeOffset.MinValue;
+                return new LiveResult{Timer=known};
+            }
+            if(DateTimeOffset.UtcNow<scan.WaitingForStartUntil)
+                return new LiveResult{Searching=true,UnknownTime=unknown};
             uncertain=unknown;
             scan.KnownTask=0;scan.DirectoryAt=DateTimeOffset.MinValue;scan.NextPageOffset=0;
         }
@@ -188,6 +235,6 @@ sealed partial class DashboardData
         long beforeStart=ElapsedMs(stamp,stamp.AddMinutes(1));
         long justStarted=ElapsedMs(stamp,stamp);
         bool timestamps=sinceStart==8580000&&beforeStart==0&&justStarted==0;
-        return cases&&elapsed&&polling&&timestamps?0:50;
+        return cases&&elapsed&&polling&&timestamps&&TimerCommandTest()?0:50;
     }
 }
