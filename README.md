@@ -33,13 +33,13 @@
 
 ### Важно о таймерах
 
-В прототипе применяется поправка **−2 часа** к отображаемому прошедшему времени WEEEK. Она была нужна для исходного сценария и пока не универсально проверена. Система не меняет серверное время или таймеры. Если ваша длительность отображается иначе, проверьте соответствие показаний фактическим данным перед использованием уведомлений.
+Выберите реальную задачу на «Рабочем столе» и нажмите «Старт WEEEK». Когда таймер запущен, та же кнопка для этой задачи показывает «Стоп WEEEK». Длительность синхронизируется с временем старта, которое возвращает WEEEK.
 
 ### Конфиденциальность
 
 - Ключ находится только в памяти текущего сеанса и вводится заново после закрытия приложения.
 - Данные задач и история таймеров не сохраняются в файлы виджета.
-- Официальный REST API WEEEK используется для чтения (GET). Дополнительные диагностические запросы MCP используют JSON-RPC POST только для получения списка инструментов и чтения выбранной карточки; виджет не изменяет таймеры или задачи.
+- REST API WEEEK используется для чтения и запуска или остановки своего таймера по нажатию кнопки. Диагностика MCP читает список инструментов и выбранную карточку.
 - Демонстрационный режим не подключается к API. Исходники не содержат рабочие ключи или персональные задачи.
 
 ## Сборка и тестирование
@@ -50,7 +50,7 @@
 
 ## English
 
-Lenochka Focus is a lightweight always-on-top Windows focus timer and a read-only WEEEK companion. It displays tasks and available running timers, provides a one-hour focus notification and uses an animated mascot. The demo mode requires no account. Run `Start.cmd` on Windows with .NET Framework 4.x; the script builds the app from source. Run `Build-and-Test.cmd` for built-in offline tests. The inherited two-hour correction of WEEEK elapsed time is not universally validated. Enter your own API key only in the widget; the project contains no live credentials or private task data.
+Lenochka Focus is a lightweight always-on-top Windows focus timer and a WEEEK companion. It displays tasks and available running timers, lets you start or stop your own timer for the selected task, provides a one-hour focus notification and uses an animated mascot. The demo mode requires no account. Run `Start.cmd` on Windows with .NET Framework 4.x; the script builds the app from source. Run `Build-and-Test.cmd` for built-in offline tests. Enter your own API key only in the widget; the project contains no live credentials or private task data.
 
 ## Лицензия / License
 

@@ -75,7 +75,13 @@ sealed partial class DashboardData
     }
     static object Get(string route,string token)
     {
+        return Send(route,token,"GET");
+    }
+    static object Send(string route,string token,string method)
+    {
         var q=Request(route,token);
+        q.Method=method;
+        if(method=="POST") q.ContentLength=0;
         try {
             using(var res = (HttpWebResponse)q.GetResponse()) {
                 if(res.StatusCode!=HttpStatusCode.OK) throw new InvalidDataException("Неожиданный ответ WEEEK.");
@@ -182,6 +188,7 @@ sealed partial class FocusWindow
     readonly Panel dash = new Panel();
     readonly GlassButton expand=new GlassButton(), connect=new GlassButton(), refresh=new GlassButton(), preview=new GlassButton(), network=new GlassButton(), mcpProbe=new GlassButton(), taskProbe=new GlassButton();
     readonly TextBox key = new TextBox();
+    readonly GlassButton trackTask=new GlassButton();
     readonly GlassButton projectPicker=new GlassButton();
     readonly GlassField keyShell=new GlassField();
     readonly ContextMenuStrip projectMenu=new ContextMenuStrip();
@@ -247,7 +254,10 @@ sealed partial class FocusWindow
         AddDashboard(refresh,240,111,108,31); refresh.Text="Обновить"; refresh.Enabled=false;
         AddDashboard(network,358,111,122,31); network.Text="Проверить сеть";
         AddDashboard(mcpProbe,487,111,125,31); mcpProbe.Text="Проверить MCP"; mcpProbe.Enabled=false;
-        AddDashboard(fetchStatus,20,151,603,22); fetchStatus.ForeColor=muted; fetchStatus.AutoEllipsis=true;
+        AddDashboard(trackTask,487,146,125,29); trackTask.Text="Старт WEEEK"; trackTask.Primary=true;
+        hint.SetToolTip(trackTask,"Выберите реальную задачу. Кнопка запускает или останавливает ваш таймер в WEEEK.");
+        trackTask.Click+=delegate {ChangeSelectedTimer();};
+        AddDashboard(fetchStatus,20,151,456,22); fetchStatus.ForeColor=muted; fetchStatus.AutoEllipsis=true;
         fetchStatus.Text="Введи ключ WEEEK или посмотри пример.";
         hint.SetToolTip(key,"Ключ из настроек API пространства WEEEK. Хранится в памяти текущего сеанса.");
         hint.SetToolTip(keyCaption,"Ключ из настроек API пространства WEEEK.");
@@ -295,6 +305,7 @@ sealed partial class FocusWindow
                 TextRenderer.DrawText(e.Graphics,e.SubItem.Text,list.Font,Rectangle.Inflate(e.Bounds,-8,0),fg,
                     TextFormatFlags.VerticalCenter|TextFormatFlags.EndEllipsis|TextFormatFlags.NoPrefix);
             };
+            list.SelectedIndexChanged+=delegate {UpdateTrackingButton();};
             taskSurface.Controls.Add(list); lists[i]=list;
             list.Resize+=delegate {list.Columns[0].Width=Math.Max(120,list.ClientSize.Width-list.Columns[1].Width-list.Columns[2].Width-5);};
         }
@@ -361,7 +372,8 @@ sealed partial class FocusWindow
         categoryStrip.Width=available-S(25);
         taskSurface.Width=available-S(38);
         taskSurface.Height=Math.Max(S(55),dash.ClientSize.Height-taskSurface.Top-S(13));
-        fetchStatus.Width=available-S(34);
+        trackTask.Left=Math.Max(S(347),available-trackTask.Width-S(18));
+        fetchStatus.Width=Math.Max(S(130),trackTask.Left-fetchStatus.Left-S(8));
         dash.AutoScrollMinSize=new Size(S(488),S(285));
         ResizeTeam(available);
         if(dash.Width>2&&dash.Height>2) using(var curve=GlassButton.Round(new RectangleF(0,0,dash.Width,dash.Height),S(20))) {var old=dash.Region;dash.Region=new Region(curve);if(old!=null) old.Dispose();}
@@ -373,6 +385,7 @@ sealed partial class FocusWindow
             chips[i].Selected=i==index; chips[i].Invalidate();
         }
         lists[index].BringToFront();
+        UpdateTrackingButton();
         UpdateGroupHeader();
     }
     void UpdateGroupHeader() {
@@ -433,10 +446,12 @@ sealed partial class FocusWindow
     }
     void BeginFetch(string message){
         fetching=true; fetchStatus.Text=message;
+        UpdateTrackingButton();
         connect.Enabled=key.Enabled=projects.Enabled=refresh.Enabled=preview.Enabled=network.Enabled=projectPicker.Enabled=false;
     }
     void EndFetch(){
         fetching=false; connect.Enabled=preview.Enabled=network.Enabled=true;
+        UpdateTrackingButton();
         key.Enabled=account==null; projects.Enabled=account!=null; refresh.Enabled=account!=null&&projects.SelectedItem!=null; mcpProbe.Enabled=taskProbe.Enabled=account!=null; UpdateProjectPicker();
     }
     void UpdateProjectPicker() {
@@ -485,6 +500,48 @@ sealed partial class FocusWindow
             list.EndUpdate();
         }
         UpdateGroupHeader();
+        UpdateTrackingButton();
+    }
+    DashboardData.Row TrackingRow(out long id) {
+        id=0;
+        var list=lists[selectedGroup];
+        if(trial||teamShowing||showingDemo||account==null||!loadedProject.HasValue||list==null||list.SelectedItems.Count!=1) return null;
+        var row=list.SelectedItems[0].Tag as DashboardData.Row;
+        return row!=null&&Int64.TryParse(row.Id,NumberStyles.None,CultureInfo.InvariantCulture,out id)&&id>0?row:null;
+    }
+    void UpdateTrackingButton() {
+        long id;
+        var row=TrackingRow(out id);
+        trackTask.Enabled=!fetching&&row!=null;
+        trackTask.Text=row!=null&&currentRemoteTask==id?"Стоп WEEEK":"Старт WEEEK";
+    }
+    async void ChangeSelectedTimer() {
+        long id;
+        var row=TrackingRow(out id);
+        if(fetching||row==null) return;
+        bool startTimer=currentRemoteTask!=id;
+        if(startTimer&&currentRemoteTask>0) {
+            fetchStatus.Text="Сначала остановите текущий таймер WEEEK.";
+            return;
+        }
+        var activeAccount=account;
+        string keyForRequest=token;
+        remoteChanging=true;
+        BeginFetch(startTimer?"Запускаю таймер WEEEK…":"Останавливаю таймер WEEEK…");
+        try {
+            var timer=await Task.Run(()=>DashboardData.ChangeTimer(keyForRequest,activeAccount.UserId,id,row.Title,startTimer));
+            if(IsDisposed||account!=activeAccount) return;
+            useRemote.Checked=true;
+            ResetRemoteScope(timer);
+            fetchStatus.Text=startTimer?"Таймер WEEEK запущен.":"Таймер WEEEK остановлен.";
+        } catch(InvalidDataException ex) {
+            if(!IsDisposed) fetchStatus.Text=ex.Message;
+        } catch(Exception) {
+            if(!IsDisposed) fetchStatus.Text="Не удалось подтвердить команду. Проверьте таймер перед повтором.";
+        } finally {
+            remoteChanging=false;
+            if(!IsDisposed) {EndFetch(); RefreshRemote();}
+        }
     }
     static ListViewItem RowItem(DashboardData.Row row) {
         var item=new ListViewItem(row.Title){Tag=row};

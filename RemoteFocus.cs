@@ -10,10 +10,8 @@ using System.Windows.Forms;
 
 sealed partial class DashboardData
 {
-    static readonly TimeSpan WeeekElapsedCorrection=TimeSpan.FromHours(2);
-    internal static long CorrectedElapsedMs(DateTimeOffset now,DateTimeOffset started) {
-        // Keep the signed value so the local stopwatch stays at zero until the adjusted start.
-        return (long)(now-started-WeeekElapsedCorrection).TotalMilliseconds;
+    internal static long ElapsedMs(DateTimeOffset now,DateTimeOffset started) {
+        return Math.Max(0,(long)(now-started).TotalMilliseconds);
     }
     internal sealed class LiveTimer {
         internal long TaskId;
@@ -31,6 +29,7 @@ sealed partial class DashboardData
         internal bool TeamView;
         internal string UserId;
         internal long KnownTask;
+        internal DateTimeOffset WaitingForStartUntil;
         internal DateTimeOffset DirectoryAt=DateTimeOffset.MinValue;
         internal int NextPageOffset;
         internal bool MorePages;
@@ -73,6 +72,47 @@ sealed partial class DashboardData
         if(String.IsNullOrWhiteSpace(title))title="Задача WEEEK";
         return new LiveTimer{TaskId=id,Title=title,Started=started};
     }
+    internal static LiveTimer ChangeTimer(string token,string user,long id,string title,bool start) {
+        return ChangeTimer(token,user,id,title,start,Get,(route,key)=>Send(route,key,"POST"));
+    }
+    static LiveTimer ChangeTimer(string token,string user,long id,string title,bool start,
+        Func<string,string,object> read,Func<string,string,object> post) {
+        if(id<=0||String.IsNullOrEmpty(user)) throw new InvalidDataException("Выберите доступную задачу WEEEK.");
+        string route="/tm/tasks/"+id.ToString(CultureInfo.InvariantCulture);
+        var task=Value(read(route,token),"task");
+        if(Str(task,"id")!=id.ToString(CultureInfo.InvariantCulture)||Flag(Value(task,"isCompleted"))||Flag(Value(task,"isDeleted")))
+            throw new InvalidDataException("Задача недоступна или уже завершена.");
+        string owner=Str(Value(task,"timer"),"userId");
+        bool mine=String.Equals(owner,user,StringComparison.OrdinalIgnoreCase);
+        if(!start&&!mine) return null;
+        if(start&&mine) {
+            bool unknown;
+            var current=ReadTimer(task,user,title,out unknown);
+            if(current==null) throw new InvalidDataException("Таймер уже запущен, но WEEEK не вернул время старта.");
+            return current;
+        }
+        if(start&&!String.IsNullOrEmpty(owner))
+            throw new InvalidDataException("На этой задаче уже виден таймер другого пользователя.");
+        post(route+(start?"/start-timer":"/stop-timer"),token);
+        return start?new LiveTimer{TaskId=id,Title=title,Started=DateTimeOffset.UtcNow}:null;
+    }
+    static bool TimerCommandTest() {
+        var js=new JavaScriptSerializer();
+        var routes=new List<string>();
+        Func<string,string,object> post=(route,key)=>{routes.Add(route); return null;};
+        Func<string,string,object> idle=(route,key)=>js.DeserializeObject("{\"task\":{\"id\":42}}");
+        Func<string,string,object> mine=(route,key)=>js.DeserializeObject("{\"task\":{\"id\":42,\"timer\":{\"userId\":\"me\",\"startedAt\":\"2025-01-01T10:00:00Z\"}}}");
+        var started=ChangeTimer("test","me",42,"Test",true,idle,post);
+        var existing=ChangeTimer("test","me",42,"Test",true,mine,post);
+        ChangeTimer("test","me",42,"Test",false,idle,post);
+        ChangeTimer("test","me",42,"Test",false,mine,post);
+        try {
+            ChangeTimer("test","other",42,"Test",true,mine,post);
+            return false;
+        } catch(InvalidDataException) {}
+        return started.TaskId==42&&existing.Started.Year==2025&&routes.Count==2
+            &&routes[0]=="/tm/tasks/42/start-timer"&&routes[1]=="/tm/tasks/42/stop-timer";
+    }
     static LiveTimer ReadCandidate(string token,LiveScan scan,long id,string title,Func<string,string,object> read,out bool unknown) {
         try {
             var raw=read("/tm/tasks/"+id.ToString(CultureInfo.InvariantCulture),token);
@@ -95,7 +135,12 @@ sealed partial class DashboardData
         if(scan.KnownTask>0){
             bool unknown;
             var known=ReadCandidate(token,scan,scan.KnownTask,null,read,out unknown);
-            if(known!=null)return new LiveResult{Timer=known};
+            if(known!=null) {
+                scan.WaitingForStartUntil=DateTimeOffset.MinValue;
+                return new LiveResult{Timer=known};
+            }
+            if(DateTimeOffset.UtcNow<scan.WaitingForStartUntil)
+                return new LiveResult{Searching=true,UnknownTime=unknown};
             uncertain=unknown;
             scan.KnownTask=0;scan.DirectoryAt=DateTimeOffset.MinValue;scan.NextPageOffset=0;
         }
@@ -190,16 +235,9 @@ sealed partial class DashboardData
             &&requested.Count>=4&&requested[0].IndexOf("projectId=7",StringComparison.Ordinal)>=0
             &&requested[1]=="/tm/tasks/12"&&requested[2]=="/tm/tasks/12"&&!requested.Contains("/tm/tasks/13");
         var stamp=new DateTimeOffset(2026,12,21,0,0,0,TimeSpan.Zero);
-        long adjusted=CorrectedElapsedMs(stamp,stamp.AddMinutes(-143));
-        long beforeZero=CorrectedElapsedMs(stamp,stamp.AddMinutes(-119));
-        var adjustedTimer=new FocusSession(3600000);
-        adjustedTimer.Start("A",1000-adjusted);
-        bool offset=adjusted==1380000&&beforeZero==-60000&&adjustedTimer.Elapsed(1000)==1380000
-            &&!adjustedTimer.CheckAlert(2220999)&&adjustedTimer.CheckAlert(2221000);
-        var leading=new FocusSession(3600000);
-        leading.Start("A",1000-beforeZero);
-        offset=offset&&leading.Elapsed(60999)==0&&leading.Elapsed(61000)==0&&leading.Elapsed(62000)==1000;
-        return cases&&elapsed&&polling&&offset?0:50;
+        bool timestamps=ElapsedMs(stamp,stamp.AddMinutes(-143).ToOffset(TimeSpan.FromHours(2)))==8580000
+            &&ElapsedMs(stamp,stamp.AddSeconds(1))==0;
+        return cases&&elapsed&&polling&&timestamps&&TimerCommandTest()?0:50;
     }
 }
 
@@ -213,7 +251,8 @@ sealed partial class FocusWindow
     string remoteSessionKey;
     long lastRemoteConfirmation;
     long remoteRetryAt;
-    bool remoteBusy;
+    bool remoteBusy,remoteChanging;
+    long currentRemoteTask;
     bool RemoteMode {
         get{return useRemote.Checked&&!trial&&account!=null&&projects.SelectedItem is DashboardData.Project;}
     }
@@ -231,9 +270,10 @@ sealed partial class FocusWindow
         remoteTicker.Start();
         FormClosed+=delegate {remoteTicker.Dispose();remoteScan=null;};
     }
-    void ResetRemoteScope(){
+    void ResetRemoteScope(DashboardData.LiveTimer timer=null){
         bool wasRemote=remoteScan!=null || remoteSessionKey!=null;
-        remoteScan=null;remoteSessionKey=null;lastRemoteConfirmation=0;remoteRetryAt=0;
+        remoteScan=null;remoteSessionKey=null;lastRemoteConfirmation=0;remoteRetryAt=0;currentRemoteTask=0;
+        UpdateTrackingButton();
         if(!RemoteMode){
             if(wasRemote)session.Stop();
             remoteNote.Text=trial?"Проверочный режим: 5 секунд.":"Ручной режим.";
@@ -243,31 +283,40 @@ sealed partial class FocusWindow
         session.Stop();input.Clear();
         remoteScan=new DashboardData.LiveScan{ProjectId=p.Id,UserId=account.UserId};
         remoteNote.Text="Ищу твой активный таймер WEEEK…";
+        if(timer!=null) {
+            remoteScan.KnownTask=timer.TaskId;
+            remoteScan.WaitingForStartUntil=DateTimeOffset.UtcNow.AddSeconds(24);
+            ApplyRemoteTimer(timer);
+        }
         Render();
         RefreshRemote();
     }
+    void ApplyRemoteTimer(DashboardData.LiveTimer timer) {
+        currentRemoteTask=timer.TaskId;
+        if(remoteSessionKey!=timer.SessionKey) {
+            remoteSessionKey=timer.SessionKey;
+            session.Start(timer.Title,Now-DashboardData.ElapsedMs(DateTimeOffset.UtcNow,timer.Started));
+            hint.SetToolTip(title,timer.Title);
+        }
+        remoteNote.Text="Таймер WEEEK";
+        UpdateTrackingButton();
+    }
     async void RefreshRemote(){
-        if(!RemoteMode||remoteBusy||remoteScan==null||Now<remoteRetryAt)return;
+        if(!RemoteMode||remoteBusy||remoteChanging||remoteScan==null||Now<remoteRetryAt)return;
         var scan=remoteScan;string keyForRequest=token;
         remoteBusy=true;
         try{
             var result=await Task.Run(()=>DashboardData.PollLive(keyForRequest,scan));
-            if(IsDisposed||scan!=remoteScan||!RemoteMode)return;
+            if(IsDisposed||scan!=remoteScan||!RemoteMode||remoteChanging)return;
             lastRemoteConfirmation=Now;
-            if(result.Timer==null){
+            if(result.Timer!=null) ApplyRemoteTimer(result.Timer);
+            else if(scan.KnownTask==0) {
                 if(remoteSessionKey!=null)session.Stop();
                 remoteSessionKey=null;
+                currentRemoteTask=0;
+                UpdateTrackingButton();
                 remoteNote.Text=result.UnknownTime?"WEEEK: время старта не удалось прочитать.":
                     result.Searching?"Проверяю следующие задачи WEEEK…":"WEEEK: активный таймер пока не найден.";
-            }else{
-                var current=result.Timer;
-                if(remoteSessionKey!=current.SessionKey){
-                    remoteSessionKey=current.SessionKey;
-                    long elapsed=DashboardData.CorrectedElapsedMs(DateTimeOffset.UtcNow,current.Started);
-                    session.Start(current.Title,Now-elapsed);
-                    hint.SetToolTip(title,current.Title);
-                }
-                remoteNote.Text="WEEEK · поправка к отсчёту −2 ч";
             }
             Render();NotifyIfDue(Now);
         }catch(InvalidDataException ex){

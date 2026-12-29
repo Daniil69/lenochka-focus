@@ -113,7 +113,7 @@ sealed partial class FocusWindow
         teamPane.Visible=teamShowing;
         if(teamShowing){teamPane.BringToFront();SetTeamStatus();RefreshTeam();}
         else ResetTeamScope(false);
-        UpdateGroupHeader(); dash.Invalidate(true);
+        UpdateGroupHeader(); UpdateTrackingButton(); dash.Invalidate(true);
     }
     void SetTeamStatus(){
         teamChoose.Enabled=account!=null&&!choosingTeam;
@@ -227,7 +227,7 @@ sealed partial class FocusWindow
         foreach(ListViewItem item in teamList.Items){
             DashboardData.LiveTimer remote;
             if(!displayedTeamTimers.TryGetValue(item.Tag as string,out remote))continue;
-            var elapsed=TimeSpan.FromMilliseconds(Math.Max(0,DashboardData.CorrectedElapsedMs(DateTimeOffset.UtcNow,remote.Started)));
+            var elapsed=TimeSpan.FromMilliseconds(Math.Max(0,DashboardData.ElapsedMs(DateTimeOffset.UtcNow,remote.Started)));
             string value=String.Format("{0:00}:{1:00}:{2:00}",(long)elapsed.TotalHours,elapsed.Minutes,elapsed.Seconds);
             if(item.SubItems[2].Text!=value)item.SubItems[2].Text=value;
         }
