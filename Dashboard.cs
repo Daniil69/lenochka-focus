@@ -13,6 +13,7 @@ sealed partial class DashboardData
 {
     internal sealed class Row {
         internal string Id, Title;
+        internal int[] ProjectIds;
         internal DateTime? Due;
         internal bool Authored, Assigned, Management;
         internal bool IsMine {get{return Authored||Assigned;}}
@@ -132,7 +133,10 @@ sealed partial class DashboardData
             var items=ArrayAt(response,"tasks");
             foreach(var item in items) {
                 var row=Parse(item,user);
-                if(row!=null && seen.Add(row.Id)) list.Add(row);
+                if(row!=null && seen.Add(row.Id)) {
+                    if(row.ProjectIds==null&&id>0) row.ProjectIds=new[]{id};
+                    list.Add(row);
+                }
             }
             if(!Flag(Value(response,"hasMore"))) return list;
             if(items.Length==0) break;
@@ -143,6 +147,34 @@ sealed partial class DashboardData
     }
     internal static bool IsManagementTitle(string title) {
         return String.Equals((title??"").Trim(),"Менеджмент проекта",StringComparison.OrdinalIgnoreCase);
+    }
+    internal static readonly List<Project> ExampleProjects=new List<Project> {
+        new Project{Id=1,Name="Каталог"}, new Project{Id=2,Name="Презентация"}
+    };
+    static int[] TaskProjects(object task) {
+        var locations=Value(task,"locations") as object[];
+        int id;
+        if(locations!=null) {
+            var ids=new List<int>();
+            foreach(var location in locations)
+                if(Int32.TryParse(Str(location,"projectId"),NumberStyles.None,CultureInfo.InvariantCulture,out id)&&id>0&&!ids.Contains(id))
+                    ids.Add(id);
+            if(ids.Count>0||locations.Length==0) return ids.ToArray();
+        }
+        if(Int32.TryParse(Str(task,"projectId"),NumberStyles.None,CultureInfo.InvariantCulture,out id)&&id>0) return new[]{id};
+        var fields=Dict(task);
+        return fields!=null&&fields.ContainsKey("projectId")&&Value(task,"projectId")==null?new int[0]:null;
+    }
+    internal static string ProjectCaption(Row row,List<Project> projects) {
+        if(row.ProjectIds==null) return "Проект неизвестен";
+        if(row.ProjectIds.Length==0) return "Без проекта";
+        var names=new List<string>();
+        foreach(int id in row.ProjectIds) {
+            var project=projects==null?null:projects.Find(p=>p.Id==id);
+            names.Add(project==null||String.IsNullOrWhiteSpace(project.Name)
+                ?"Проект №"+id.ToString(CultureInfo.InvariantCulture):project.Name);
+        }
+        return String.Join(", ",names);
     }
     internal static Row Parse(object t,string me) {
         if(Flag(Value(t,"isCompleted"))||Flag(Value(t,"isDeleted"))) return null;
@@ -162,7 +194,7 @@ sealed partial class DashboardData
             if(DateTimeOffset.TryParse(Str(t,"dueDateTime"),CultureInfo.InvariantCulture,DateTimeStyles.AssumeLocal,out withTime))
                 due=withTime.LocalDateTime.Date;
         }
-        return new Row{Id=id,Title=title,Authored=authored,Assigned=assigned,Management=management,Due=due};
+        return new Row{Id=id,Title=title,Authored=authored,Assigned=assigned,Management=management,Due=due,ProjectIds=TaskProjects(t)};
     }
     internal static int SelfTest() {
         var js=new JavaScriptSerializer();
@@ -177,7 +209,12 @@ sealed partial class DashboardData
         var h=Parse(new Dictionary<string,object>{{"id",19},{"title","Менеджмент проекта APE"},{"authorId","other"}},"me");
         var j=Parse(new Dictionary<string,object>{{"id",20},{"title","Менеджмент проекта"},{"isCompleted",true}},"me");
         var k=Parse(new Dictionary<string,object>{{"id",21},{"title","Менеджмент проекта"},{"authorId","me"}},"me");
-        return a!=null&&a.Group(now)==1&&!a.Assigned&&b!=null&&b.Group(now)==0&&c!=null&&c.Group(now)==2
+        var multi=Parse(js.DeserializeObject("{\"id\":22,\"title\":\"a\",\"authorId\":\"me\",\"projectId\":9,\"locations\":[{\"projectId\":1},{\"projectId\":2},{\"projectId\":1}]}"),"me");
+        var legacy=Parse(js.DeserializeObject("{\"id\":23,\"title\":\"a\",\"authorId\":\"me\",\"projectId\":9}"),"me");
+        var noProject=Parse(js.DeserializeObject("{\"id\":24,\"title\":\"a\",\"authorId\":\"me\",\"locations\":[]}"),"me");
+        bool projects=ProjectCaption(multi,ExampleProjects)=="Каталог, Презентация"
+            &&ProjectCaption(legacy,ExampleProjects)=="Проект №9"&&ProjectCaption(noProject,ExampleProjects)=="Без проекта";
+        return projects&&a!=null&&a.Group(now)==1&&!a.Assigned&&b!=null&&b.Group(now)==0&&c!=null&&c.Group(now)==2
             &&d==null&&e==null&&f!=null&&f.Group(now)==4&&g!=null&&g.Management&&!g.IsMine
             &&h==null&&j==null&&k!=null&&k.IsMine&&k.Management?0:10;
     }
@@ -288,7 +325,8 @@ sealed partial class FocusWindow
             var list=new ListView {View=View.Details,FullRowSelect=true,Dock=DockStyle.Fill,HideSelection=false,
                 HeaderStyle=ColumnHeaderStyle.Nonclickable,BorderStyle=BorderStyle.None,OwnerDraw=true,MultiSelect=false,ShowItemToolTips=true,
                 Font=new Font("Segoe UI",10f),ForeColor=ink,BackColor=Color.White};
-            list.Columns.Add("Задача",350); list.Columns.Add("Дедлайн",103); list.Columns.Add("Роль",127);
+            list.Columns.Add("Задача",230); list.Columns.Add("Проект",146);
+            list.Columns.Add("Дедлайн",95); list.Columns.Add("Роль",106);
             list.DrawColumnHeader+=delegate(object sender,DrawListViewColumnHeaderEventArgs e) {
                 using(var b=new SolidBrush(Color.FromArgb(247,235,250))) e.Graphics.FillRectangle(b,e.Bounds);
                 TextRenderer.DrawText(e.Graphics,e.Header.Text,e.Font,Rectangle.Inflate(e.Bounds,-8,0),muted,
@@ -301,13 +339,17 @@ sealed partial class FocusWindow
                 Color bg=e.Item.Selected?Color.FromArgb(247,215,239):
                     (e.ItemIndex%2==0?Color.White:Color.FromArgb(254,249,253));
                 using(var b=new SolidBrush(bg)) e.Graphics.FillRectangle(b,e.Bounds);
-                Color fg=e.ColumnIndex==1&&(index==0||(e.Item.Tag is DashboardData.Row&&((DashboardData.Row)e.Item.Tag).Due.HasValue&&((DashboardData.Row)e.Item.Tag).Due.Value.Date<DateTime.Today))?Color.FromArgb(156,37,77):(e.ColumnIndex==0?ink:muted);
+                Color fg=e.ColumnIndex==2&&(index==0||(e.Item.Tag is DashboardData.Row&&((DashboardData.Row)e.Item.Tag).Due.HasValue&&((DashboardData.Row)e.Item.Tag).Due.Value.Date<DateTime.Today))?Color.FromArgb(156,37,77):(e.ColumnIndex==0?ink:e.ColumnIndex==1?accent:muted);
                 TextRenderer.DrawText(e.Graphics,e.SubItem.Text,list.Font,Rectangle.Inflate(e.Bounds,-8,0),fg,
                     TextFormatFlags.VerticalCenter|TextFormatFlags.EndEllipsis|TextFormatFlags.NoPrefix);
             };
             list.SelectedIndexChanged+=delegate {UpdateTrackingButton();};
             taskSurface.Controls.Add(list); lists[i]=list;
-            list.Resize+=delegate {list.Columns[0].Width=Math.Max(120,list.ClientSize.Width-list.Columns[1].Width-list.Columns[2].Width-5);};
+            list.Resize+=delegate {
+                int width=list.ClientSize.Width;
+                list.Columns[1].Width=Math.Max(S(112),width/4);
+                list.Columns[0].Width=Math.Max(S(115),width-list.Columns[1].Width-list.Columns[2].Width-list.Columns[3].Width-S(7));
+            };
         }
         SelectGroup(0);
         SetupTeam();
@@ -323,13 +365,13 @@ sealed partial class FocusWindow
             loadedProject=null;
             showingDemo=true;
             ShowRows(new List<DashboardData.Row> {
-                new DashboardData.Row{Id="1",Title="Проверить выгрузку каталога",Due=day.AddDays(-1),Assigned=true},
-                new DashboardData.Row{Id="2",Title="Согласовать страницы для презентации",Due=day,Authored=true},
-                new DashboardData.Row{Id="3",Title="Обновить макет главной",Due=day,Assigned=true},
-                new DashboardData.Row{Id="4",Title="Подготовить вопросы к встрече",Due=day.AddDays(2),Assigned=true},
-                new DashboardData.Row{Id="5",Title="Собрать референсы",Authored=true,Assigned=true},
-                new DashboardData.Row{Id="6",Title="Проверить смету и этапы",Due=day.AddDays(-2),Authored=true},
-                new DashboardData.Row{Id="7",Title="Менеджмент проекта",Due=day.AddDays(1),Management=true}
+                new DashboardData.Row{Id="1",ProjectIds=new[]{1},Title="Проверить выгрузку каталога",Due=day.AddDays(-1),Assigned=true},
+                new DashboardData.Row{Id="2",ProjectIds=new[]{2},Title="Согласовать страницы для презентации",Due=day,Authored=true},
+                new DashboardData.Row{Id="3",ProjectIds=new[]{1},Title="Обновить макет главной",Due=day,Assigned=true},
+                new DashboardData.Row{Id="4",ProjectIds=new[]{2},Title="Подготовить вопросы к встрече",Due=day.AddDays(2),Assigned=true},
+                new DashboardData.Row{Id="5",ProjectIds=new[]{1},Title="Собрать референсы",Authored=true,Assigned=true},
+                new DashboardData.Row{Id="6",ProjectIds=new[]{2},Title="Проверить смету и этапы",Due=day.AddDays(-2),Authored=true},
+                new DashboardData.Row{Id="7",ProjectIds=new[]{1,2},Title="Менеджмент проекта",Due=day.AddDays(1),Management=true}
             });
             fetchStatus.Text="Пример · не данные из твоего WEEEK";
         };
@@ -485,9 +527,10 @@ sealed partial class FocusWindow
             list.BeginUpdate();
             list.Items.Clear();
         }
+        var catalog=showingDemo?DashboardData.ExampleProjects:account==null?null:account.Projects;
         foreach(var row in rows) {
-            if(row.IsMine) lists[row.Group(today)].Items.Add(RowItem(row));
-            if(row.Management) lists[ManagementGroup].Items.Add(RowItem(row));
+            if(row.IsMine) lists[row.Group(today)].Items.Add(RowItem(row,DashboardData.ProjectCaption(row,catalog)));
+            if(row.Management) lists[ManagementGroup].Items.Add(RowItem(row,DashboardData.ProjectCaption(row,catalog)));
         }
         for(int i=0;i<lists.Length;i++){
             var list=lists[i];
@@ -543,12 +586,13 @@ sealed partial class FocusWindow
             if(!IsDisposed) {EndFetch(); RefreshRemote();}
         }
     }
-    static ListViewItem RowItem(DashboardData.Row row) {
+    static ListViewItem RowItem(DashboardData.Row row,string project) {
         var item=new ListViewItem(row.Title){Tag=row};
+        item.SubItems.Add(project);
         item.SubItems.Add(row.Due.HasValue?row.Due.Value.ToString("dd.MM.yyyy"):"Без срока");
         item.SubItems.Add(row.Authored?(row.Assigned?"Автор и исполнитель":"Автор"):(row.Assigned?"Исполнитель":"Без моей роли"));
-        item.ToolTipText=row.Title+Environment.NewLine+"Дедлайн: "+item.SubItems[1].Text+
-            Environment.NewLine+"Роль: "+item.SubItems[2].Text;
+        item.ToolTipText=row.Title+Environment.NewLine+"Проект: "+project+
+            Environment.NewLine+"Дедлайн: "+item.SubItems[2].Text+Environment.NewLine+"Роль: "+item.SubItems[3].Text;
         return item;
     }
 
