@@ -63,7 +63,7 @@ sealed class FocusWindow : Window
         public string RemoteStatus = "Ожидание данных WEEEK";
     }
 
-    sealed record TaskItem(string Title, long Id, string Group, string Due, string Role);
+    sealed record TaskItem(string Title, long Id, string Group, string Project, string Due, string Role);
 
     public FocusWindow(bool trial)
     {
@@ -145,7 +145,7 @@ sealed class FocusWindow : Window
             Help(trackTask, "Запустить или остановить ваш таймер WEEEK для выбранной реальной задачи."),
             Help(taskFilter, "Показывать задачи только из выбранной группы по сроку и роли."),
             Help(listStatus, "Количество задач, состояние обновления или предупреждение о частичной загрузке.")));
-        var columnLabels = TaskColumns(Label("Задача", 12), Label("Дедлайн", 12), Label("Роль", 12));
+        var columnLabels = TaskColumns(Label("Задача", 12), Label("Проект", 12), Label("Дедлайн", 12), Label("Роль", 12));
         columnLabels.Opacity = 0.72;
         Grid.SetRow(columnLabels, 1);
         taskLayout.Children.Add(columnLabels);
@@ -155,8 +155,11 @@ sealed class FocusWindow : Window
             var name = Label(item.Title);
             name.MaxLines = 2;
             name.TextTrimming = TextTrimming.CharacterEllipsis;
-            var row = TaskColumns(name, Label(item.Due, 12), Label(item.Role, 12));
-            return Help(row, $"{item.Title}\n{item.Group} · {item.Due} · {item.Role}");
+            var project = Label(item.Project, 12);
+            project.MaxLines = 2;
+            project.TextTrimming = TextTrimming.CharacterEllipsis;
+            var row = TaskColumns(name, project, Label(item.Due, 12), Label(item.Role, 12));
+            return Help(row, $"{item.Title}\nПроект: {item.Project}\n{item.Group} · {item.Due} · {item.Role}");
         });
         Grid.SetRow(tasks, 2);
         taskLayout.Children.Add(tasks);
@@ -270,12 +273,14 @@ sealed class FocusWindow : Window
         Child = child, Padding = new Thickness(14), CornerRadius = new CornerRadius(14), BorderThickness = new Thickness(1)
     };
 
-    static Grid TaskColumns(Control task, Control due, Control role)
+    static Grid TaskColumns(Control task, Control project, Control due, Control role)
     {
-        var row = new Grid { ColumnDefinitions = new ColumnDefinitions("*,80,98"), ColumnSpacing = 8, Margin = new Thickness(6, 3) };
-        Grid.SetColumn(due, 1);
-        Grid.SetColumn(role, 2);
+        var row = new Grid { ColumnDefinitions = new ColumnDefinitions("1.45*,*,76,86"), ColumnSpacing = 7, Margin = new Thickness(6, 3) };
+        Grid.SetColumn(project, 1);
+        Grid.SetColumn(due, 2);
+        Grid.SetColumn(role, 3);
         row.Children.Add(task);
+        row.Children.Add(project);
         row.Children.Add(due);
         row.Children.Add(role);
         return row;
@@ -501,18 +506,19 @@ sealed class FocusWindow : Window
     {
         var now = DateTime.Today;
         var rows = demo ? new List<DashboardData.Row> {
-            new() { Title = "Проверить макеты", Due = now.AddDays(-1), Assigned = true },
-            new() { Title = "Подготовить черновик", Due = now, Authored = true },
-            new() { Title = "Обновить заметки", Due = now, Assigned = true },
-            new() { Title = "Менеджмент проекта", Due = now.AddDays(2), Assigned = true, Management = true },
-            new() { Title = "Собрать вопросы", Assigned = true }
+            new() { ProjectIds = new[] { 1 }, Title = "Проверить макеты", Due = now.AddDays(-1), Assigned = true },
+            new() { ProjectIds = new[] { 2 }, Title = "Подготовить черновик", Due = now, Authored = true },
+            new() { ProjectIds = new[] { 1 }, Title = "Обновить заметки", Due = now, Assigned = true },
+            new() { ProjectIds = new[] { 1, 2 }, Title = "Менеджмент проекта", Due = now.AddDays(2), Assigned = true, Management = true },
+            new() { ProjectIds = new[] { 1 }, Title = "Собрать вопросы", Assigned = true }
         } : session?.Rows ?? new List<DashboardData.Row>();
+        var catalog = demo ? DashboardData.ExampleProjects : session?.Account.Projects;
         int group = taskFilter.SelectedIndex - 1;
         var selected = tasks.SelectedItem as TaskItem;
         var visible = rows.Where(r => (tabs.SelectedIndex == 1 ? r.Management : r.IsMine) && (group < 0 || r.Group(now) == group))
             .OrderBy(r => r.Group(now)).ThenBy(r => r.Due)
             .Select(r => new TaskItem(r.Title, long.TryParse(r.Id, out long id) ? id : 0,
-                Groups[r.Group(now)], r.Due?.ToString("dd.MM.yyyy") ?? "Без срока",
+                Groups[r.Group(now)], DashboardData.ProjectCaption(r, catalog), r.Due?.ToString("dd.MM.yyyy") ?? "Без срока",
                 r.Authored && r.Assigned ? "Автор / мне" : r.Authored ? "Автор" : r.Assigned ? "Исполнитель" : "Общая")).ToList();
         tasks.ItemsSource = visible;
         if (selected?.Id > 0) tasks.SelectedItem = visible.Find(item => item.Id == selected.Id);
